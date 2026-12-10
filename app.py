@@ -28,10 +28,59 @@ from ui.spreadsheet import (
     LOGO_PATH,
     apply_spreadsheet_style,
     render_city_holiday_summary,
+    render_monthly_route_holiday_calendar,
     render_page_header,
     render_schedule_table,
 )
-from utils.dates import monday_of, today_in_brazil, week_title
+from utils.dates import (
+    month_business_days,
+    monday_of,
+    route_loading_date,
+    today_in_brazil,
+    week_title,
+)
+
+
+def _schedule_signature(schedule: dict) -> tuple:
+    return tuple(
+        (
+            day.isoformat(),
+            tuple(
+                (
+                    route.id,
+                    route.code,
+                    route.name,
+                    tuple(
+                        (
+                            profile.weekday,
+                            profile.display_name,
+                            tuple(
+                                (
+                                    city.city_original,
+                                    city.municipality_name,
+                                    city.state,
+                                    city.ibge_code,
+                                )
+                                for city in profile.cities
+                            ),
+                        )
+                        for profile in getattr(route, "weekday_profiles", ())
+                    ),
+                    tuple(
+                        (
+                            city.city_original,
+                            city.municipality_name,
+                            city.state,
+                            city.ibge_code,
+                        )
+                        for city in route.cities
+                    ),
+                )
+                for route in day_routes
+            ),
+        )
+        for day, day_routes in schedule.items()
+    )
 
 st.set_page_config(
     page_title="Escala de Rotas", page_icon=str(LOGO_PATH), layout="wide"
@@ -119,45 +168,7 @@ if not routes:
     )
     st.stop()
 
-schedule_signature = tuple(
-    (
-        day.isoformat(),
-        tuple(
-            (
-                route.id,
-                route.code,
-                route.name,
-                tuple(
-                    (
-                        profile.weekday,
-                        profile.display_name,
-                        tuple(
-                            (
-                                city.city_original,
-                                city.municipality_name,
-                                city.state,
-                                city.ibge_code,
-                            )
-                            for city in profile.cities
-                        ),
-                    )
-                    for profile in getattr(route, "weekday_profiles", ())
-                ),
-                tuple(
-                    (
-                        city.city_original,
-                        city.municipality_name,
-                        city.state,
-                        city.ibge_code,
-                    )
-                    for city in route.cities
-                ),
-            )
-            for route in day_routes
-        ),
-    )
-    for day, day_routes in schedule.items()
-)
+schedule_signature = _schedule_signature(schedule)
 schedule_digest = hashlib.sha256(
     repr(("departure-holidays-v1", schedule_signature)).encode("utf-8")
 ).hexdigest()
@@ -171,6 +182,7 @@ if is_admin(role):
 if refresh_holidays:
     invalidate_week_holiday_snapshot(monday)
     st.session_state.pop("weekly_holiday_results", None)
+    st.session_state.pop("monthly_holiday_results", None)
 
 holiday_cache = st.session_state.get("weekly_holiday_results")
 holiday_snapshot = (
@@ -226,7 +238,42 @@ if holiday_source == "database":
 elif holiday_source == "calculated":
     st.caption("Feriados verificados e salvos para esta semana.")
 
+departure_days = month_business_days(monday)
+loading_days = sorted({route_loading_date(day) for day in departure_days})
+monthly_weeks: dict = {}
+for loading_day in loading_days:
+    week_monday = monday_of(loading_day)
+    if week_monday not in monthly_weeks:
+        ensure_week_schedule(week_monday)
+        monthly_weeks[week_monday] = load_week_schedule(week_monday)
+monthly_schedule = {
+    loading_day: monthly_weeks[monday_of(loading_day)].get(loading_day, [])
+    for loading_day in loading_days
+}
+monthly_digest = hashlib.sha256(
+    repr(("monthly-departure-holidays-v1", _schedule_signature(monthly_schedule))).encode(
+        "utf-8"
+    )
+).hexdigest()
+monthly_cache_key = (monday.year, monday.month, monthly_digest)
+monthly_cache = st.session_state.get("monthly_holiday_results")
+if monthly_cache and monthly_cache.get("key") == monthly_cache_key:
+    monthly_matches = monthly_cache["matches"]
+    holiday_warnings.update(monthly_cache.get("warnings", set()))
+else:
+    with st.spinner("Montando o calendário mensal de feriados nas rotas..."):
+        monthly_holiday_service = HolidayService()
+        monthly_matches = monthly_holiday_service.match_week(monthly_schedule)
+        monthly_warnings = set(monthly_holiday_service.warnings)
+    holiday_warnings.update(monthly_warnings)
+    st.session_state.monthly_holiday_results = {
+        "key": monthly_cache_key,
+        "matches": monthly_matches,
+        "warnings": monthly_warnings,
+    }
+
 render_schedule_table(monday, schedule, matches)
+render_monthly_route_holiday_calendar(monday, monthly_matches)
 render_city_holiday_summary(city_matches)
 
 with st.container(key="schedule_actions"):

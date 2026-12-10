@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import html
+from calendar import Calendar
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
@@ -10,7 +11,7 @@ import pandas as pd
 import streamlit as st
 
 from utils.city_normalizer import normalize_text
-from utils.dates import WEEKDAY_NAMES, business_week, route_departure_date
+from utils.dates import MONTH_NAMES, WEEKDAY_NAMES, business_week, route_departure_date
 
 SPREADSHEET_CSS = """
 <style>
@@ -344,6 +345,80 @@ SPREADSHEET_CSS = """
     .route-sheet .holiday-inline-item + .holiday-inline-item {border-top: 1px solid rgba(200,20,56,.16); margin-top: 7px; padding-top: 7px;}
     .route-sheet td.empty {color: #aaa;}
     .sheet-caption {color: var(--jr-muted); font-size: 13px; margin: 0 0 .75rem;}
+    .route-month-shell {
+        margin: .8rem 0 1rem;
+        padding: 1rem;
+        border: 1px solid rgba(255, 255, 255, .84);
+        border-radius: 24px;
+        background: rgba(255, 255, 255, .58);
+        box-shadow: var(--jr-shadow);
+        backdrop-filter: blur(22px) saturate(150%);
+    }
+    .route-month-title {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: .75rem;
+        margin-bottom: .75rem;
+        color: var(--jr-ink);
+        font-size: 1rem;
+        font-weight: 820;
+    }
+    .route-month-label {
+        flex: 0 0 auto;
+        padding: .3rem .65rem;
+        color: #fff;
+        font-size: .72rem;
+        font-weight: 780;
+        border-radius: 999px;
+        background: linear-gradient(145deg, #0c477f, #082f61);
+    }
+    .route-month-caption {margin: -.25rem 0 .75rem; color: var(--jr-muted); font-size: .76rem;}
+    .route-month-scroll {overflow-x: auto; border-radius: 16px; -webkit-overflow-scrolling: touch;}
+    .route-month-grid {
+        display: grid;
+        grid-template-columns: repeat(7, minmax(128px, 1fr));
+        min-width: 896px;
+        overflow: hidden;
+        border-top: 1px solid rgba(7,43,88,.10);
+        border-left: 1px solid rgba(7,43,88,.10);
+        border-radius: 16px;
+        background: rgba(255,255,255,.68);
+    }
+    .route-month-weekday {
+        padding: .58rem .4rem;
+        color: #fff;
+        font-size: .68rem;
+        font-weight: 820;
+        text-align: center;
+        letter-spacing: .035em;
+        background: linear-gradient(145deg, #0c477f, #082f61);
+        border-right: 1px solid rgba(255,255,255,.13);
+    }
+    .route-month-day {
+        min-height: 132px;
+        padding: .5rem;
+        color: var(--jr-ink);
+        border-right: 1px solid rgba(7,43,88,.10);
+        border-bottom: 1px solid rgba(7,43,88,.10);
+        background: rgba(255,255,255,.74);
+    }
+    .route-month-day.is-weekend {background: rgba(238,243,249,.72);}
+    .route-month-day.is-outside {color: #9aa7b8; background: rgba(242,246,250,.48);}
+    .route-month-day.has-holiday {background: linear-gradient(145deg, rgba(255,224,230,.94), rgba(255,244,246,.88));}
+    .route-month-number {font-size: .76rem; font-weight: 840;}
+    .route-month-day.has-holiday .route-month-number {color: #a30f30;}
+    .route-month-holiday-name {margin-top: .4rem; color: #a30f30; font-size: .69rem; font-weight: 800; line-height: 1.25;}
+    .route-month-more {margin-top: .2rem; color: var(--jr-muted); font-size: .62rem;}
+    details.route-month-event {margin-top: .38rem; color: #a30f30; font-size: .65rem;}
+    details.route-month-event summary {cursor: pointer; font-weight: 780; list-style: none;}
+    details.route-month-event summary::-webkit-details-marker {display: none;}
+    details.route-month-event summary::after {content: " +";}
+    details.route-month-event[open] summary::after {content: " −";}
+    .route-month-details {margin-top: .35rem; padding-top: .35rem; border-top: 1px solid rgba(200,20,56,.18);}
+    .route-month-route + .route-month-route {margin-top: .4rem; padding-top: .4rem; border-top: 1px solid rgba(7,43,88,.08);}
+    .route-month-route-name {color: var(--jr-ink); font-weight: 820;}
+    .route-month-route-detail {margin-top: .14rem; color: var(--jr-muted); line-height: 1.3;}
     .mobile-table-hint {display: none;}
     .holiday-mobile-list {display: none;}
     .city-holiday-shell {
@@ -514,6 +589,11 @@ SPREADSHEET_CSS = """
         }
         [data-testid="stAlert"] {border-radius: 13px;}
         .route-sheet-shell {padding: .55rem; border-radius: 17px;}
+        .route-month-shell {padding: .65rem; border-radius: 17px;}
+        .route-month-title {align-items: flex-start; font-size: .9rem;}
+        .route-month-caption {font-size: .7rem;}
+        .route-month-grid {grid-template-columns: repeat(7, 124px); min-width: 868px;}
+        .route-month-day {min-height: 124px;}
         .route-sheet-desktop {display: none;}
         .route-week-mobile {display: grid; gap: .7rem;}
         .route-day-card {
@@ -798,6 +878,110 @@ def render_schedule_table(
         mobile_parts.append("</section>")
     mobile_parts.append("</div></div>")
     st.markdown("".join([*desktop_parts, *mobile_parts]), unsafe_allow_html=True)
+
+
+def render_monthly_route_holiday_calendar(reference: date, matches: list) -> None:
+    """Exibe os feriados que atingem as saídas das rotas no mês selecionado."""
+    matches_by_day: dict[date, list] = {}
+    for item in matches:
+        if item.date.year == reference.year and item.date.month == reference.month:
+            matches_by_day.setdefault(item.date, []).append(item)
+
+    weeks = Calendar(firstweekday=6).monthdatescalendar(reference.year, reference.month)
+    weekday_labels = ("DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB")
+    affected_routes = {
+        item.route_id
+        for day_matches in matches_by_day.values()
+        for item in day_matches
+    }
+    route_word = "rota afetada" if len(affected_routes) == 1 else "rotas afetadas"
+    parts = [
+        '<section class="route-month-shell">',
+        '<div class="route-month-title">',
+        "<span>Calendário mensal de feriados nas rotas</span>",
+        f'<span class="route-month-label">{MONTH_NAMES[reference.month]} {reference.year}</span>',
+        "</div>",
+        '<div class="route-month-caption">Os feriados aparecem na data real de saída da rota.</div>',
+        '<div class="route-month-scroll"><div class="route-month-grid">',
+    ]
+    parts.extend(
+        f'<div class="route-month-weekday">{label}</div>'
+        for label in weekday_labels
+    )
+
+    for week in weeks:
+        for day in week:
+            day_matches = matches_by_day.get(day, [])
+            classes = ["route-month-day"]
+            if day.month != reference.month:
+                classes.append("is-outside")
+            if day.weekday() >= 5:
+                classes.append("is-weekend")
+            if day_matches:
+                classes.append("has-holiday")
+            parts.append(
+                f'<div class="{" ".join(classes)}">'
+                f'<div class="route-month-number">{day.day}</div>'
+            )
+
+            if day_matches:
+                holiday_names: list[str] = []
+                routes_by_id: dict[int, dict] = {}
+                for item in day_matches:
+                    if item.name not in holiday_names:
+                        holiday_names.append(item.name)
+                    route = routes_by_id.setdefault(
+                        item.route_id,
+                        {
+                            "label": f"{item.route_name} ({item.route_code})",
+                            "items": [],
+                        },
+                    )
+                    detail_key = (item.city, item.name, item.holiday_type)
+                    if detail_key not in route["items"]:
+                        route["items"].append(detail_key)
+
+                for holiday_name in holiday_names[:2]:
+                    parts.append(
+                        f'<div class="route-month-holiday-name">⚠ {html.escape(holiday_name)}</div>'
+                    )
+                if len(holiday_names) > 2:
+                    parts.append(
+                        f'<div class="route-month-more">+ {len(holiday_names) - 2} feriado(s)</div>'
+                    )
+
+                count = len(routes_by_id)
+                count_label = "1 rota" if count == 1 else f"{count} rotas"
+                parts.append(
+                    '<details class="route-month-event">'
+                    f"<summary>{count_label}</summary>"
+                    '<div class="route-month-details">'
+                )
+                for route in routes_by_id.values():
+                    parts.append(
+                        '<div class="route-month-route">'
+                        f'<div class="route-month-route-name">{html.escape(route["label"])}</div>'
+                    )
+                    for city, name, holiday_type in route["items"]:
+                        parts.append(
+                            '<div class="route-month-route-detail">'
+                            f"{html.escape(city)} • {html.escape(name)} "
+                            f"({html.escape(holiday_type)})"
+                            "</div>"
+                        )
+                    parts.append("</div>")
+                parts.append("</div></details>")
+
+            parts.append("</div>")
+
+    parts.extend(
+        [
+            "</div></div>",
+            f'<div class="route-month-caption">{len(affected_routes)} {route_word} no mês.</div>',
+            "</section>",
+        ]
+    )
+    st.markdown("".join(parts), unsafe_allow_html=True)
 
 
 def render_city_holiday_summary(entries: list) -> None:

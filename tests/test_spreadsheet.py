@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from ui.spreadsheet import (
     render_city_holiday_summary,
     render_holiday_cards,
+    render_monthly_route_holiday_calendar,
     render_schedule_table,
 )
 
@@ -95,3 +96,30 @@ def test_city_holiday_summary_renders_week_cities(monkeypatch) -> None:
     assert "Na rota: Bom Despacho (R.900)" in rendered[0]
     assert "Bom Despacho (R.900)" in rendered[0]
     assert "Na malha" not in rendered[0]
+
+
+def test_monthly_calendar_shows_holiday_and_affected_route(monkeypatch) -> None:
+    match = SimpleNamespace(
+        date=date(2026, 12, 8),
+        route_id=40,
+        route_code="R.40",
+        route_name="Itaúna",
+        city="Mateus Leme",
+        name="Imaculada Conceição",
+        holiday_type="Municipal",
+    )
+    rendered: list[str] = []
+    monkeypatch.setattr(
+        "ui.spreadsheet.st.markdown",
+        lambda content, **kwargs: rendered.append(content),
+    )
+
+    render_monthly_route_holiday_calendar(date(2026, 12, 7), [match])
+
+    assert len(rendered) == 1
+    assert "Calendário mensal de feriados nas rotas" in rendered[0]
+    assert "DEZEMBRO 2026" in rendered[0]
+    assert "Imaculada Conceição" in rendered[0]
+    assert "Itaúna (R.40)" in rendered[0]
+    assert "Mateus Leme" in rendered[0]
+    assert "1 rota afetada no mês" in rendered[0]
