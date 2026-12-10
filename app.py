@@ -226,8 +226,8 @@ if holiday_source == "database":
 elif holiday_source == "calculated":
     st.caption("Feriados verificados e salvos para esta semana.")
 
-render_city_holiday_summary(city_matches)
 render_schedule_table(monday, schedule, matches)
+render_city_holiday_summary(city_matches)
 
 with st.container(key="schedule_actions"):
     st.caption("Para alterar rotas e cidades, use o planejador visual na tela Rotas.")
