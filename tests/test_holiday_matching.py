@@ -354,10 +354,57 @@ def test_open_dataset_provider_filters_by_ibge_code(monkeypatch) -> None:
     assert result.holidays == (holiday,)
 
 
+def test_open_dataset_provider_loads_each_year_only_once(monkeypatch) -> None:
+    calls = 0
+
+    def load_year(year):
+        nonlocal calls
+        calls += 1
+        return {}
+
+    monkeypatch.setattr("services.holidays._fetch_open_dataset_year", load_year)
+    provider = OpenDatasetHolidayProvider()
+
+    provider.get_holidays("Itaúna", "MG", 2027, "3133808")
+    provider.get_holidays("Mateus Leme", "MG", 2027, "3140704")
+
+    assert calls == 1
+
+
 def test_open_dataset_is_the_default_provider() -> None:
     service = HolidayService(persist=False)
 
     assert isinstance(service.provider, OpenDatasetHolidayProvider)
+
+
+def test_open_dataset_failure_stops_retries_for_other_cities(monkeypatch) -> None:
+    calls = 0
+
+    def unavailable_dataset(year):
+        nonlocal calls
+        calls += 1
+        raise requests.Timeout("dataset indisponível")
+
+    monkeypatch.setattr(
+        "services.holidays._fetch_open_dataset_year",
+        unavailable_dataset,
+    )
+    monkeypatch.setattr(
+        "services.holidays.database.list_manual_holiday_cache", lambda year: []
+    )
+    monkeypatch.setattr(
+        "services.holidays.database.get_cached_city_holidays",
+        lambda city_key, year: [],
+    )
+    service = HolidayService(provider=OpenDatasetHolidayProvider(), persist=True)
+
+    service.city_holidays("Itaúna", "MG", 2027, "3133808")
+    service.city_holidays("Mateus Leme", "MG", 2027, "3140704")
+
+    assert calls == 1
+    assert service.warnings == {
+        "O dataset gratuito está temporariamente indisponível; usando o cache do banco."
+    }
 
 
 def test_open_dataset_does_not_write_each_city_to_database(monkeypatch) -> None:

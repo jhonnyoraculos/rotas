@@ -288,7 +288,7 @@ def _fetch_open_dataset_year(year: int) -> dict[str, tuple[Holiday, ...]]:
     if local_file.exists():
         payload = json.loads(local_file.read_text(encoding="utf-8"))
     else:
-        response = requests.get(OPEN_DATASET_URL.format(year=year), timeout=30)
+        response = requests.get(OPEN_DATASET_URL.format(year=year), timeout=8)
         response.raise_for_status()
         payload = response.json()
     if not isinstance(payload, list):
@@ -320,13 +320,18 @@ def _fetch_open_dataset_year(year: int) -> dict[str, tuple[Holiday, ...]]:
 class OpenDatasetHolidayProvider(HolidayProvider):
     """Dataset aberto por ano, sem conta ou token, indexado por código IBGE."""
 
+    def __init__(self) -> None:
+        self._holidays_by_year: dict[int, dict[str, tuple[Holiday, ...]]] = {}
+
     def get_holidays(
         self, city: str, state: str, year: int, ibge_code: str | None = None
     ) -> ProviderResult:
         if not ibge_code:
             return ProviderResult((), False, "Município sem código IBGE.")
         try:
-            holidays_by_city = _fetch_open_dataset_year(year)
+            if year not in self._holidays_by_year:
+                self._holidays_by_year[year] = _fetch_open_dataset_year(year)
+            holidays_by_city = self._holidays_by_year[year]
             return ProviderResult(
                 holidays_by_city.get(str(ibge_code), ()),
                 complete=True,
@@ -413,11 +418,24 @@ class HolidayService:
         self.warnings: set[str] = set()
         self._municipal_requests_blocked = False
         self._manual_by_year: dict[int, dict[str, list[Holiday]]] = {}
+        self._city_holidays_cache: dict[
+            tuple[str, str, int, str | None], tuple[Holiday, ...]
+        ] = {}
 
     def _city_key(self, city: str, ibge_code: str | None) -> str:
         return str(ibge_code) if ibge_code else normalize_text(city)
 
     def city_holidays(
+        self, city: str, state: str, year: int, ibge_code: str | None
+    ) -> list[Holiday]:
+        cache_key = (normalize_text(city), state.upper(), year, ibge_code)
+        if cache_key not in self._city_holidays_cache:
+            self._city_holidays_cache[cache_key] = tuple(
+                self._load_city_holidays(city, state, year, ibge_code)
+            )
+        return list(self._city_holidays_cache[cache_key])
+
+    def _load_city_holidays(
         self, city: str, state: str, year: int, ibge_code: str | None
     ) -> list[Holiday]:
         city_key = self._city_key(city, ibge_code)
@@ -432,6 +450,8 @@ class HolidayService:
             return list(response.holidays)
 
         if isinstance(self.provider, OpenDatasetHolidayProvider):
+            if self._municipal_requests_blocked:
+                return self._manual_holidays(city_key, year)
             response = self.provider.get_holidays(city, state, year, ibge_code)
             if response.message:
                 self.warnings.add(response.message)
