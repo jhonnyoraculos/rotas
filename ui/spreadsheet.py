@@ -9,9 +9,16 @@ from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 from utils.city_normalizer import normalize_text
-from utils.dates import MONTH_NAMES, WEEKDAY_NAMES, business_week, route_departure_date
+from utils.dates import (
+    MONTH_NAMES,
+    WEEKDAY_NAMES,
+    business_week,
+    monday_of,
+    route_departure_date,
+)
 
 SPREADSHEET_CSS = """
 <style>
@@ -419,6 +426,25 @@ SPREADSHEET_CSS = """
     .route-month-route + .route-month-route {margin-top: .4rem; padding-top: .4rem; border-top: 1px solid rgba(7,43,88,.08);}
     .route-month-route-name {color: var(--jr-ink); font-weight: 820;}
     .route-month-route-detail {margin-top: .14rem; color: var(--jr-muted); line-height: 1.3;}
+    .route-sheet-shell.is-png-export {
+        width: 1500px !important;
+        max-width: none !important;
+        background: linear-gradient(145deg, #edf4fb 0%, #f9fbfe 48%, #eef3f9 100%) !important;
+    }
+    .route-sheet-shell.is-png-export .route-sheet-desktop {display: block !important;}
+    .route-sheet-shell.is-png-export .route-week-mobile {display: none !important;}
+    .route-sheet-shell.is-png-export .route-sheet {width: 100% !important; min-width: 0 !important;}
+    .route-month-shell.is-png-export {
+        width: 1500px !important;
+        max-width: none !important;
+        background: linear-gradient(145deg, #edf4fb 0%, #f9fbfe 48%, #eef3f9 100%) !important;
+    }
+    .route-month-shell.is-png-export .route-month-scroll {overflow: visible !important;}
+    .route-month-shell.is-png-export .route-month-grid {
+        width: 100% !important;
+        min-width: 0 !important;
+        grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+    }
     .mobile-table-hint {display: none;}
     .holiday-mobile-list {display: none;}
     .city-holiday-shell {
@@ -775,7 +801,7 @@ def render_schedule_table(
     max_rows = max(max_rows, 1)
     desktop_parts = [
         (
-            '<div class="route-sheet-shell">'
+            '<div id="weekly-route-export" class="route-sheet-shell">'
             '<div class="sheet-caption">As colunas mostram o carregamento; os alertas consideram o feriado na data de saída.</div>'
             '<div class="route-sheet-desktop"><div class="route-sheet-scroll">'
         )
@@ -896,7 +922,7 @@ def render_monthly_route_holiday_calendar(reference: date, matches: list) -> Non
     }
     route_word = "rota afetada" if len(affected_routes) == 1 else "rotas afetadas"
     parts = [
-        '<section class="route-month-shell">',
+        '<section id="monthly-route-export" class="route-month-shell">',
         '<div class="route-month-title">',
         "<span>Calendário mensal de feriados nas rotas</span>",
         f'<span class="route-month-label">{MONTH_NAMES[reference.month]} {reference.year}</span>',
@@ -982,6 +1008,109 @@ def render_monthly_route_holiday_calendar(reference: date, matches: list) -> Non
         ]
     )
     st.markdown("".join(parts), unsafe_allow_html=True)
+
+
+def render_png_export_controls(reference: date) -> None:
+    week_filename = f"grade-semanal-{monday_of(reference):%Y-%m-%d}.png"
+    month_filename = f"calendario-feriados-{reference:%Y-%m}.png"
+    components.html(
+        f"""
+        <style>
+            * {{ box-sizing: border-box; }}
+            body {{ margin: 0; padding: 4px 0 8px; font-family: Inter, "Segoe UI", sans-serif; }}
+            .export-actions {{ display: flex; flex-wrap: wrap; gap: 10px; }}
+            .export-button {{
+                min-height: 44px;
+                padding: 0 16px;
+                color: #ffffff;
+                font-size: 13px;
+                font-weight: 750;
+                cursor: pointer;
+                border: 1px solid rgba(255,255,255,.28);
+                border-radius: 14px;
+                background: linear-gradient(120deg, #12529a, #072b58 62%, #7f173e);
+                box-shadow: 0 10px 24px rgba(7,43,88,.20), inset 0 1px 0 rgba(255,255,255,.22);
+                transition: transform .18s ease, box-shadow .18s ease, opacity .18s ease;
+            }}
+            .export-button:hover {{ transform: translateY(-2px); box-shadow: 0 14px 28px rgba(7,43,88,.26); }}
+            .export-button:disabled {{ cursor: wait; opacity: .66; transform: none; }}
+            #export-status {{ align-self: center; color: #607089; font-size: 12px; }}
+        </style>
+        <div class="export-actions">
+            <button class="export-button" onclick="exportSection(this, 'weekly-route-export', '{week_filename}')">
+                🖼️ Exportar grade semanal em PNG
+            </button>
+            <button class="export-button" onclick="exportSection(this, 'monthly-route-export', '{month_filename}')">
+                🖼️ Exportar calendário mensal em PNG
+            </button>
+            <span id="export-status"></span>
+        </div>
+        <script
+            src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"
+            crossorigin="anonymous"
+            referrerpolicy="no-referrer"></script>
+        <script>
+            const statusNode = document.getElementById('export-status');
+
+            function nextFrame() {{
+                return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            }}
+
+            async function exportSection(button, targetId, filename) {{
+                const target = window.parent.document.getElementById(targetId);
+                if (!target) {{
+                    statusNode.textContent = 'Bloco não encontrado. Recarregue a página.';
+                    return;
+                }}
+                if (typeof html2canvas !== 'function') {{
+                    statusNode.textContent = 'Não foi possível carregar o exportador.';
+                    return;
+                }}
+
+                button.disabled = true;
+                const originalLabel = button.textContent;
+                button.textContent = 'Preparando imagem...';
+                statusNode.textContent = '';
+                target.classList.add('is-png-export');
+
+                try {{
+                    await nextFrame();
+                    const canvas = await html2canvas(target, {{
+                        backgroundColor: '#eef4fb',
+                        scale: 2,
+                        useCORS: true,
+                        logging: false,
+                        width: target.scrollWidth,
+                        height: target.scrollHeight,
+                        windowWidth: Math.max(1500, target.scrollWidth),
+                        windowHeight: target.scrollHeight,
+                        scrollX: 0,
+                        scrollY: 0
+                    }});
+                    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png', 1));
+                    if (!blob) throw new Error('Falha ao criar o arquivo PNG.');
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.download = filename;
+                    document.body.appendChild(link);
+                    link.click();
+                    link.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 1500);
+                    statusNode.textContent = 'PNG gerado com sucesso.';
+                }} catch (error) {{
+                    console.error(error);
+                    statusNode.textContent = 'Não foi possível gerar o PNG. Tente novamente.';
+                }} finally {{
+                    target.classList.remove('is-png-export');
+                    button.disabled = false;
+                    button.textContent = originalLabel;
+                }}
+            }}
+        </script>
+        """,
+        height=68,
+    )
 
 
 def render_city_holiday_summary(entries: list) -> None:

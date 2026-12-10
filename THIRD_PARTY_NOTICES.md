@@ -25,3 +25,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## html2canvas
+
+A exportação visual em PNG carrega em tempo de execução o projeto
+[html2canvas](https://github.com/niklasvh/html2canvas), versão 1.4.1, distribuído
+sob a licença MIT.

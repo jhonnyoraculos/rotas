@@ -7,6 +7,7 @@ from ui.spreadsheet import (
     render_city_holiday_summary,
     render_holiday_cards,
     render_monthly_route_holiday_calendar,
+    render_png_export_controls,
     render_schedule_table,
 )
 
@@ -33,6 +34,7 @@ def test_alert_cell_expands_its_holiday_details_inline(monkeypatch) -> None:
 
     assert len(rendered) == 1
     assert '<details class="holiday-cell">' in rendered[0]
+    assert 'id="weekly-route-export"' in rendered[0]
     assert "<summary>" in rendered[0]
     assert "BOM DESPACHO (R.900)" in rendered[0]
     assert "Bom Despacho" in rendered[0]
@@ -119,7 +121,27 @@ def test_monthly_calendar_shows_holiday_and_affected_route(monkeypatch) -> None:
     assert len(rendered) == 1
     assert "Calendário mensal de feriados nas rotas" in rendered[0]
     assert "DEZEMBRO 2026" in rendered[0]
+    assert 'id="monthly-route-export"' in rendered[0]
     assert "Imaculada Conceição" in rendered[0]
     assert "Itaúna (R.40)" in rendered[0]
     assert "Mateus Leme" in rendered[0]
     assert "1 rota afetada no mês" in rendered[0]
+
+
+def test_png_export_controls_target_both_visuals(monkeypatch) -> None:
+    rendered: list[tuple[str, int]] = []
+    monkeypatch.setattr(
+        "ui.spreadsheet.components.html",
+        lambda content, height: rendered.append((content, height)),
+    )
+
+    render_png_export_controls(date(2026, 12, 7))
+
+    assert len(rendered) == 1
+    content, height = rendered[0]
+    assert height == 68
+    assert "weekly-route-export" in content
+    assert "monthly-route-export" in content
+    assert "grade-semanal-2026-12-07.png" in content
+    assert "calendario-feriados-2026-12.png" in content
+    assert "html2canvas.min.js" in content

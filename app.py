@@ -30,6 +30,7 @@ from ui.spreadsheet import (
     render_city_holiday_summary,
     render_monthly_route_holiday_calendar,
     render_page_header,
+    render_png_export_controls,
     render_schedule_table,
 )
 from utils.dates import (
@@ -274,6 +275,7 @@ else:
 
 render_schedule_table(monday, schedule, matches)
 render_monthly_route_holiday_calendar(monday, monthly_matches)
+render_png_export_controls(monday)
 render_city_holiday_summary(city_matches)
 
 with st.container(key="schedule_actions"):
