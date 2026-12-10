@@ -36,7 +36,7 @@ class FakeProvider(HolidayProvider):
             return ProviderResult(
                 (
                     Holiday(
-                        date(2026, 8, 21),
+                        date(2026, 8, 24),
                         "Feriado Municipal de Teste",
                         "Municipal",
                         "teste",
@@ -69,7 +69,8 @@ def test_holiday_in_any_city_marks_the_route() -> None:
     assert len(matches) == 1
     assert matches[0].route_code == "R.40"
     assert matches[0].city == "Mateus Leme"
-    assert matches[0].date == date(2026, 8, 21)
+    assert matches[0].date == date(2026, 8, 24)
+    assert matches[0].loading_date == date(2026, 8, 21)
 
 
 def test_holiday_matching_uses_cities_from_the_correct_weekday() -> None:
@@ -77,10 +78,10 @@ def test_holiday_matching_uses_cities_from_the_correct_weekday() -> None:
         def get_holidays(self, city, state, year, ibge_code=None):
             holidays_by_city = {
                 "Mateus Leme": Holiday(
-                    date(2026, 8, 17), "Feriado de segunda", "Municipal", "teste"
+                    date(2026, 8, 18), "Feriado da saída", "Municipal", "teste"
                 ),
                 "Azurita": Holiday(
-                    date(2026, 8, 18), "Feriado de terça", "Municipal", "teste"
+                    date(2026, 8, 19), "Feriado da saída", "Municipal", "teste"
                 ),
             }
             holiday = holidays_by_city.get(city)
@@ -116,8 +117,8 @@ def test_holiday_matching_uses_cities_from_the_correct_weekday() -> None:
     )
 
     assert [(item.date, item.city) for item in matches] == [
-        (date(2026, 8, 17), "Mateus Leme"),
-        (date(2026, 8, 18), "Azurita"),
+        (date(2026, 8, 18), "Mateus Leme"),
+        (date(2026, 8, 19), "Azurita"),
     ]
 
 
@@ -126,7 +127,7 @@ def test_week_city_summary_uses_all_weekday_cities_without_route_day() -> None:
         def get_holidays(self, city, state, year, ibge_code=None):
             holidays_by_city = {
                 "Azurita": Holiday(
-                    date(2026, 8, 18), "Feriado de Azurita", "Municipal", "teste"
+                    date(2026, 8, 19), "Feriado de Azurita", "Municipal", "teste"
                 ),
             }
             holiday = holidays_by_city.get(city)
@@ -164,7 +165,7 @@ def test_week_city_summary_uses_all_weekday_cities_without_route_day() -> None:
     )
 
     assert [(item.date, item.city, item.routes) for item in matches] == [
-        (date(2026, 8, 18), "Azurita", ("ItaÃºna (R.40)",))
+        (date(2026, 8, 19), "Azurita", ("ItaÃºna (R.40)",))
     ]
 
 
@@ -174,7 +175,7 @@ def test_week_city_summary_deduplicates_same_city_in_the_day() -> None:
             return ProviderResult(
                 (
                     Holiday(
-                        date(2026, 8, 18),
+                        date(2026, 8, 19),
                         "Feriado de Contagem",
                         "Municipal",
                         "teste",
@@ -227,7 +228,7 @@ def test_week_city_summary_uses_database_rows_when_persisting(monkeypatch) -> No
             return ProviderResult(
                 (
                     Holiday(
-                        date(2026, 8, 18),
+                        date(2026, 8, 19),
                         "Feriado de Azurita",
                         "Municipal",
                         "teste",

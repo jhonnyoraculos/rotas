@@ -158,7 +158,9 @@ schedule_signature = tuple(
     )
     for day, day_routes in schedule.items()
 )
-schedule_digest = hashlib.sha256(repr(schedule_signature).encode("utf-8")).hexdigest()
+schedule_digest = hashlib.sha256(
+    repr(("departure-holidays-v1", schedule_signature)).encode("utf-8")
+).hexdigest()
 holiday_cache_key = (monday.isoformat(), schedule_digest)
 refresh_holidays = False
 if is_admin(role):
@@ -238,7 +240,7 @@ with st.container(key="schedule_actions"):
         width="stretch",
     )
 
-st.markdown("### Feriados encontrados nesta semana")
+st.markdown("### Feriados encontrados nas saídas desta escala")
 display_matches = holiday_matches_for_display(matches)
 if not display_matches:
     st.success("Nenhum feriado encontrado para as rotas desta semana.")
@@ -252,6 +254,8 @@ else:
                 f"({match.route_code}) — {match.city}"
             )
         with st.expander(title):
+            st.write(f"**Carregamento:** {match.schedule_date:%d/%m/%Y}")
+            st.write(f"**Saída:** {match.date:%d/%m/%Y}")
             st.write(f"**Cidade afetada:** {match.city}")
             st.write(f"**Feriado:** {match.name}")
             st.write(f"**Tipo:** {match.holiday_type}")

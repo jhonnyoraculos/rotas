@@ -10,7 +10,7 @@ import pandas as pd
 import streamlit as st
 
 from utils.city_normalizer import normalize_text
-from utils.dates import WEEKDAY_NAMES, business_week
+from utils.dates import WEEKDAY_NAMES, business_week, route_departure_date
 
 SPREADSHEET_CSS = """
 <style>
@@ -310,6 +310,8 @@ SPREADSHEET_CSS = """
     .route-sheet {border-collapse: separate; border-spacing: 0; table-layout: fixed; min-width: 920px; width: 100%; background: rgba(255,255,255,.50); font-family: Inter, "Segoe UI", sans-serif; font-size: 13px;}
     .route-sheet th, .route-sheet td {border-right: 1px solid rgba(7,43,88,.10); border-bottom: 1px solid rgba(7,43,88,.10); padding: 8px 10px; text-align: left; vertical-align: middle; overflow-wrap: anywhere;}
     .route-sheet th {background: linear-gradient(145deg, #0c477f, #082f61); text-align: center; color: #fff; font-weight: 780; border-color: rgba(255,255,255,.13);}
+    .route-sheet .header-date {display: block; margin-top: 3px; font-size: 11px; font-weight: 650; opacity: .86;}
+    .route-sheet .header-departure {display: block; margin-top: 2px; font-size: 11px; font-weight: 820;}
     .route-sheet th:first-child {border-radius: 16px 0 0 0;}
     .route-sheet th:last-child {border-radius: 0 16px 0 0; border-right: 0;}
     .route-sheet th.alert {background: linear-gradient(145deg, #d22147, #9b1131); color: #fff;}
@@ -533,6 +535,7 @@ SPREADSHEET_CSS = """
         .route-day-card.alert .route-day-header {background: linear-gradient(145deg, #d22147, #9b1131);}
         .route-day-name {display: block; font-size: .75rem; font-weight: 820; text-transform: uppercase; letter-spacing: .045em;}
         .route-day-date {display: block; margin-top: .08rem; font-size: .72rem; opacity: .78;}
+        .route-day-departure {display: block; margin-top: .08rem; font-size: .72rem; font-weight: 760;}
         .route-day-count {
             flex: 0 0 auto;
             padding: .28rem .5rem;
@@ -686,23 +689,28 @@ def render_schedule_table(
     days = business_week(monday)
     match_map: dict[tuple[date, int], list] = {}
     for match in matches:
-        match_map.setdefault((match.date, match.route_id), []).append(match)
+        loading_date = getattr(match, "loading_date", None) or match.date
+        match_map.setdefault((loading_date, match.route_id), []).append(match)
     max_rows = max((len(schedule.get(day, [])) for day in days), default=0)
     max_rows = max(max_rows, 1)
     desktop_parts = [
         (
             '<div class="route-sheet-shell">'
-            '<div class="sheet-caption">Selecione um item vermelho para abrir os detalhes do feriado.</div>'
+            '<div class="sheet-caption">As colunas mostram o carregamento; os alertas consideram o feriado na data de saída.</div>'
             '<div class="route-sheet-desktop"><div class="route-sheet-scroll">'
         )
     ]
     desktop_parts.append('<table class="route-sheet"><thead><tr>')
     for index, day in enumerate(days):
-        alert = any(match.date == day for match in matches)
+        departure_day = route_departure_date(day)
+        alert = any(key[0] == day for key in match_map)
         class_name = ' class="alert"' if alert else ""
         prefix = "🔴 " if alert else ""
         desktop_parts.append(
-            f"<th{class_name}>{prefix}{html.escape(WEEKDAY_NAMES[index])}<br>{day:%d/%m/%Y}</th>"
+            f"<th{class_name}>{prefix}{html.escape(WEEKDAY_NAMES[index])}"
+            f'<span class="header-date">CARREGAMENTO {day:%d/%m/%Y}</span>'
+            f'<span class="header-departure">SAÍDA {departure_day:%d/%m/%Y}</span>'
+            "</th>"
         )
     desktop_parts.append("</tr></thead><tbody>")
     for row_index in range(max_rows):
@@ -716,11 +724,14 @@ def render_schedule_table(
             affected = match_map.get((day, route.id), [])
             if affected:
                 tooltip = " | ".join(
-                    f"{item.city} — {item.name} ({item.holiday_type})"
+                    f"Saída {item.date:%d/%m/%Y}: {item.city} — "
+                    f"{item.name} ({item.holiday_type})"
                     for item in affected
                 )
                 details = "".join(
                     '<div class="holiday-inline-item">'
+                    f"<div><strong>Carregamento:</strong> {day:%d/%m/%Y}</div>"
+                    f"<div><strong>Saída:</strong> {item.date:%d/%m/%Y}</div>"
                     f"<div><strong>Cidade:</strong> {html.escape(item.city)}</div>"
                     f"<div><strong>Feriado:</strong> {html.escape(item.name)}</div>"
                     f"<div><strong>Tipo:</strong> {html.escape(item.holiday_type)}</div>"
@@ -743,14 +754,16 @@ def render_schedule_table(
     mobile_parts = ['<div class="route-week-mobile">']
     for index, day in enumerate(days):
         routes = schedule.get(day, [])
-        day_has_alert = any(match.date == day for match in matches)
+        departure_day = route_departure_date(day)
+        day_has_alert = any(key[0] == day for key in match_map)
         alert_class = " alert" if day_has_alert else ""
         route_word = "rota" if len(routes) == 1 else "rotas"
         mobile_parts.append(
             f'<section class="route-day-card{alert_class}">'
             '<header class="route-day-header"><div>'
             f'<span class="route-day-name">{html.escape(WEEKDAY_NAMES[index])}</span>'
-            f'<span class="route-day-date">{day:%d/%m/%Y}</span>'
+            f'<span class="route-day-date">Carregamento {day:%d/%m/%Y}</span>'
+            f'<span class="route-day-departure">Saída {departure_day:%d/%m/%Y}</span>'
             "</div>"
             f'<span class="route-day-count">{len(routes)} {route_word}</span>'
             "</header>"
@@ -768,6 +781,8 @@ def render_schedule_table(
                 continue
             details = "".join(
                 '<div class="holiday-inline-item">'
+                f"<div><strong>Carregamento:</strong> {day:%d/%m/%Y}</div>"
+                f"<div><strong>Saída:</strong> {item.date:%d/%m/%Y}</div>"
                 f"<div><strong>Cidade:</strong> {html.escape(item.city)}</div>"
                 f"<div><strong>Feriado:</strong> {html.escape(item.name)}</div>"
                 f"<div><strong>Tipo:</strong> {html.escape(item.holiday_type)}</div>"
@@ -790,10 +805,10 @@ def render_city_holiday_summary(entries: list) -> None:
         st.markdown(
             '<section class="city-holiday-shell">'
             '<div class="city-holiday-title">'
-            "<span>Feriados por cidade na semana</span>"
+            "<span>Feriados por cidade nas saídas</span>"
             '<span class="city-holiday-count">0 cidades</span>'
             "</div>"
-            '<div class="city-holiday-empty">Nenhum feriado encontrado nas cidades cadastradas para esta semana.</div>'
+            '<div class="city-holiday-empty">Nenhum feriado encontrado nas datas de saída desta escala.</div>'
             "</section>",
             unsafe_allow_html=True,
         )
@@ -810,7 +825,7 @@ def render_city_holiday_summary(entries: list) -> None:
     parts = [
         '<section class="city-holiday-shell">',
         '<div class="city-holiday-title">',
-        "<span>Feriados por cidade na semana</span>",
+        "<span>Feriados por cidade nas saídas</span>",
         f'<span class="city-holiday-count">{len(cities)} {city_word}</span>',
         "</div>",
         '<div class="city-holiday-grid">',
@@ -821,6 +836,12 @@ def render_city_holiday_summary(entries: list) -> None:
             f'<div class="city-holiday-date">{holiday_date:%d/%m/%Y}</div>'
         )
         for item in grouped[holiday_date]:
+            loading_date = getattr(item, "loading_date", None)
+            loading = (
+                f'<div class="city-holiday-meta">Carregamento: {loading_date:%d/%m/%Y}</div>'
+                if loading_date
+                else ""
+            )
             routes = ""
             if getattr(item, "routes", ()):
                 route_label = "Na rota" if len(item.routes) == 1 else "Nas rotas"
@@ -836,6 +857,7 @@ def render_city_holiday_summary(entries: list) -> None:
                 f"{html.escape(item.holiday_type)}"
                 f" • {html.escape(item.state)}"
                 "</div>"
+                f"{loading}"
                 f"{routes}"
                 "</div>"
             )

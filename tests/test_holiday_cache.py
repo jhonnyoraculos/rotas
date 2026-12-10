@@ -78,6 +78,7 @@ def test_week_holiday_result_serialization_roundtrip() -> None:
         name="Feriado Municipal",
         holiday_type="Municipal",
         source="manual",
+        loading_date=date(2026, 8, 17),
     )
     city_match = CityHolidayMatch(
         date=date(2026, 8, 18),
@@ -87,6 +88,7 @@ def test_week_holiday_result_serialization_roundtrip() -> None:
         holiday_type="Municipal",
         source="manual",
         routes=("Itaúna (R.40)",),
+        loading_date=date(2026, 8, 17),
     )
 
     payload = serialize_week_holiday_results(

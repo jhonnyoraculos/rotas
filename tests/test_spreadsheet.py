@@ -11,10 +11,12 @@ from ui.spreadsheet import (
 
 
 def test_alert_cell_expands_its_holiday_details_inline(monkeypatch) -> None:
-    day = date(2026, 8, 19)
+    loading_day = date(2026, 8, 19)
+    departure_day = date(2026, 8, 20)
     route = SimpleNamespace(id=900, label="BOM DESPACHO (R.900)")
     match = SimpleNamespace(
-        date=day,
+        date=departure_day,
+        loading_date=loading_day,
         route_id=900,
         city="Bom Despacho",
         name="Assunção de Nossa Senhora",
@@ -26,7 +28,7 @@ def test_alert_cell_expands_its_holiday_details_inline(monkeypatch) -> None:
         lambda content, **kwargs: rendered.append(content),
     )
 
-    render_schedule_table(day, {day: [route]}, [match])
+    render_schedule_table(loading_day, {loading_day: [route]}, [match])
 
     assert len(rendered) == 1
     assert '<details class="holiday-cell">' in rendered[0]
@@ -35,6 +37,8 @@ def test_alert_cell_expands_its_holiday_details_inline(monkeypatch) -> None:
     assert "Bom Despacho" in rendered[0]
     assert "Assunção de Nossa Senhora" in rendered[0]
     assert "Municipal" in rendered[0]
+    assert "Carregamento:</strong> 19/08/2026" in rendered[0]
+    assert "Saída:</strong> 20/08/2026" in rendered[0]
     assert "holiday_date=" not in rendered[0]
     assert '<div class="route-week-mobile">' in rendered[0]
     assert '<section class="route-day-card alert">' in rendered[0]

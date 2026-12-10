@@ -9,7 +9,7 @@ from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from utils.dates import WEEKDAY_NAMES, business_week, week_title
+from utils.dates import WEEKDAY_NAMES, business_week, route_departure_date, week_title
 
 
 def export_week_to_excel(
@@ -18,7 +18,8 @@ def export_week_to_excel(
     days = business_week(monday)
     match_map: dict[tuple[date, int], list] = {}
     for match in matches:
-        match_map.setdefault((match.date, match.route_id), []).append(match)
+        loading_date = getattr(match, "loading_date", None) or match.date
+        match_map.setdefault((loading_date, match.route_id), []).append(match)
 
     workbook = Workbook()
     sheet = workbook.active
@@ -36,7 +37,12 @@ def export_week_to_excel(
 
     for column, day in enumerate(days, start=1):
         header = sheet.cell(2, column)
-        header.value = f"{WEEKDAY_NAMES[column - 1]}\n{day:%d/%m/%Y}"
+        departure_day = route_departure_date(day)
+        header.value = (
+            f"{WEEKDAY_NAMES[column - 1]}\n"
+            f"CARREGAMENTO {day:%d/%m/%Y}\n"
+            f"SAÍDA {departure_day:%d/%m/%Y}"
+        )
         header.alignment = Alignment(
             horizontal="center", vertical="center", wrap_text=True
         )
@@ -46,7 +52,7 @@ def export_week_to_excel(
             alert_fill if any(key[0] == day for key in match_map) else header_fill
         )
         sheet.column_dimensions[get_column_letter(column)].width = 31
-    sheet.row_dimensions[2].height = 34
+    sheet.row_dimensions[2].height = 48
 
     max_rows = max((len(schedule.get(day, [])) for day in days), default=0)
     for row_index in range(max_rows):
@@ -66,6 +72,8 @@ def export_week_to_excel(
                 cell.fill = alert_fill
                 cell.font = alert_font
                 details = "\n\n".join(
+                    f"Carregamento: {day:%d/%m/%Y}\n"
+                    f"Saída: {item.date:%d/%m/%Y}\n"
                     f"{item.city} — {item.name} ({item.holiday_type})"
                     for item in affected
                 )

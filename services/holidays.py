@@ -15,6 +15,7 @@ from streamlit.errors import StreamlitSecretNotFoundError
 
 from services import database
 from utils.city_normalizer import normalize_text
+from utils.dates import route_departure_date
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,11 @@ class HolidayMatch:
     name: str
     holiday_type: str
     source: str
+    loading_date: date | None = None
+
+    @property
+    def schedule_date(self) -> date:
+        return self.loading_date or self.date
 
 
 @dataclass(frozen=True)
@@ -54,6 +60,7 @@ class CityHolidayMatch:
     holiday_type: str
     source: str
     routes: tuple[str, ...] = ()
+    loading_date: date | None = None
 
 
 def serialize_week_holiday_results(
@@ -73,6 +80,9 @@ def serialize_week_holiday_results(
                 "name": item.name,
                 "holiday_type": item.holiday_type,
                 "source": item.source,
+                "loading_date": (
+                    item.loading_date.isoformat() if item.loading_date else None
+                ),
             }
             for item in matches
         ],
@@ -85,6 +95,9 @@ def serialize_week_holiday_results(
                 "holiday_type": item.holiday_type,
                 "source": item.source,
                 "routes": list(item.routes),
+                "loading_date": (
+                    item.loading_date.isoformat() if item.loading_date else None
+                ),
             }
             for item in city_matches
         ],
@@ -106,6 +119,11 @@ def deserialize_week_holiday_results(
             name=str(item["name"]),
             holiday_type=str(item["holiday_type"]),
             source=str(item["source"]),
+            loading_date=(
+                date.fromisoformat(item["loading_date"])
+                if item.get("loading_date")
+                else None
+            ),
         )
         for item in payload.get("matches", [])
     ]
@@ -118,6 +136,11 @@ def deserialize_week_holiday_results(
             holiday_type=str(item["holiday_type"]),
             source=str(item["source"]),
             routes=tuple(str(route) for route in item.get("routes", [])),
+            loading_date=(
+                date.fromisoformat(item["loading_date"])
+                if item.get("loading_date")
+                else None
+            ),
         )
         for item in payload.get("city_matches", [])
     ]
@@ -492,13 +515,18 @@ class HolidayService:
         seen: set[tuple] = set()
         general_by_year_state: dict[tuple[int, str], list[Holiday]] = {}
 
-        for day, routes in schedule.items():
+        for loading_day, routes in schedule.items():
+            departure_day = route_departure_date(loading_day)
             state = "MG"
-            key = (day.year, state)
+            key = (departure_day.year, state)
             if key not in general_by_year_state:
-                general_by_year_state[key] = list(self.general_loader(day.year, state))
+                general_by_year_state[key] = list(
+                    self.general_loader(departure_day.year, state)
+                )
             general_today = [
-                item for item in general_by_year_state[key] if item.date == day
+                item
+                for item in general_by_year_state[key]
+                if item.date == departure_day
             ]
             for route in routes:
                 for item in general_today:
@@ -507,13 +535,21 @@ class HolidayService:
                         if normalize_text(item.holiday_type) == "NACIONAL"
                         else "Minas Gerais"
                     )
-                    self._append_match(matches, seen, day, route, city_label, item)
+                    self._append_match(
+                        matches,
+                        seen,
+                        loading_day,
+                        departure_day,
+                        route,
+                        city_label,
+                        item,
+                    )
 
                 weekday_profile = next(
                     (
                         profile
                         for profile in getattr(route, "weekday_profiles", ())
-                        if profile.weekday == day.weekday()
+                        if profile.weekday == loading_day.weekday()
                     ),
                     None,
                 )
@@ -525,19 +561,35 @@ class HolidayService:
                 for route_city in route_cities:
                     city = route_city.holiday_city
                     for item in self.city_holidays(
-                        city, route_city.state, day.year, route_city.ibge_code
+                        city,
+                        route_city.state,
+                        departure_day.year,
+                        route_city.ibge_code,
                     ):
-                        if item.date != day:
+                        if item.date != departure_day:
                             continue
                         if normalize_text(item.holiday_type) in {
                             "NACIONAL",
                             "ESTADUAL",
                         }:
                             continue
-                        self._append_match(matches, seen, day, route, city, item)
+                        self._append_match(
+                            matches,
+                            seen,
+                            loading_day,
+                            departure_day,
+                            route,
+                            city,
+                            item,
+                        )
         return sorted(
             matches,
-            key=lambda item: (item.date, item.route_code, item.city, item.name),
+            key=lambda item: (
+                item.schedule_date,
+                item.route_code,
+                item.city,
+                item.name,
+            ),
         )
 
     def match_week_cities(self, schedule: dict[date, list]) -> list[CityHolidayMatch]:
@@ -552,29 +604,45 @@ class HolidayService:
             else []
         )
 
-        for day in sorted(schedule):
+        for loading_day in sorted(schedule):
+            departure_day = route_departure_date(loading_day)
             state = "MG"
-            key = (day.year, state)
+            key = (departure_day.year, state)
             if key not in general_by_year_state:
-                general_by_year_state[key] = list(self.general_loader(day.year, state))
+                general_by_year_state[key] = list(
+                    self.general_loader(departure_day.year, state)
+                )
             for item in general_by_year_state[key]:
-                if item.date != day:
+                if item.date != departure_day:
                     continue
                 city_label = (
                     "Todas as cidades"
                     if normalize_text(item.holiday_type) == "NACIONAL"
                     else "Minas Gerais"
                 )
-                self._append_city_match(matches, seen, day, city_label, state, item, ())
+                self._append_city_match(
+                    matches,
+                    seen,
+                    loading_day,
+                    departure_day,
+                    city_label,
+                    state,
+                    item,
+                    (),
+                )
 
             weekday_cities = (
-                self._weekday_cities_from_rows(weekday_city_rows, day.weekday())
+                self._weekday_cities_from_rows(
+                    weekday_city_rows, loading_day.weekday()
+                )
                 if weekday_city_rows
-                else self._weekday_cities(routes, day.weekday())
+                else self._weekday_cities(routes, loading_day.weekday())
             )
             for city, city_state, ibge_code, route_labels in weekday_cities:
-                for item in self.city_holidays(city, city_state, day.year, ibge_code):
-                    if item.date != day:
+                for item in self.city_holidays(
+                    city, city_state, departure_day.year, ibge_code
+                ):
+                    if item.date != departure_day:
                         continue
                     if normalize_text(item.holiday_type) in {
                         "NACIONAL",
@@ -582,7 +650,14 @@ class HolidayService:
                     }:
                         continue
                     self._append_city_match(
-                        matches, seen, day, city, city_state, item, route_labels
+                        matches,
+                        seen,
+                        loading_day,
+                        departure_day,
+                        city,
+                        city_state,
+                        item,
+                        route_labels,
                     )
 
         return sorted(
@@ -708,18 +783,26 @@ class HolidayService:
     def _append_match(
         matches: list[HolidayMatch],
         seen: set[tuple],
-        day: date,
+        loading_day: date,
+        departure_day: date,
         route,
         city: str,
         holiday: Holiday,
     ) -> None:
-        key = (day, route.id, normalize_text(city), holiday.name, holiday.holiday_type)
+        key = (
+            loading_day,
+            departure_day,
+            route.id,
+            normalize_text(city),
+            holiday.name,
+            holiday.holiday_type,
+        )
         if key in seen:
             return
         seen.add(key)
         matches.append(
             HolidayMatch(
-                date=day,
+                date=departure_day,
                 route_id=route.id,
                 route_code=route.code,
                 route_name=route.name,
@@ -727,6 +810,7 @@ class HolidayService:
                 name=holiday.name,
                 holiday_type=holiday.holiday_type,
                 source=holiday.source,
+                loading_date=loading_day,
             )
         )
 
@@ -734,14 +818,16 @@ class HolidayService:
     def _append_city_match(
         matches: list[CityHolidayMatch],
         seen: set[tuple],
-        day: date,
+        loading_day: date,
+        departure_day: date,
         city: str,
         state: str,
         holiday: Holiday,
         routes: tuple[str, ...],
     ) -> None:
         key = (
-            day,
+            loading_day,
+            departure_day,
             normalize_text(city),
             state,
             normalize_text(holiday.name),
@@ -752,12 +838,13 @@ class HolidayService:
         seen.add(key)
         matches.append(
             CityHolidayMatch(
-                date=day,
+                date=departure_day,
                 city=city,
                 state=state,
                 name=holiday.name,
                 holiday_type=holiday.holiday_type,
                 source=holiday.source,
                 routes=routes,
+                loading_date=loading_day,
             )
         )
