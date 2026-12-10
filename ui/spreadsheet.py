@@ -427,15 +427,23 @@ SPREADSHEET_CSS = """
     .route-month-route-name {color: var(--jr-ink); font-weight: 820;}
     .route-month-route-detail {margin-top: .14rem; color: var(--jr-muted); line-height: 1.3;}
     .route-sheet-shell.is-png-export {
-        width: 1500px !important;
+        width: 1440px !important;
         max-width: none !important;
         background: linear-gradient(145deg, #edf4fb 0%, #f9fbfe 48%, #eef3f9 100%) !important;
+    }
+    .route-sheet-shell.is-png-export,
+    .route-sheet-shell.is-png-export *,
+    .route-month-shell.is-png-export,
+    .route-month-shell.is-png-export * {
+        font-family: "Segoe UI", Arial, sans-serif !important;
+        letter-spacing: normal !important;
+        word-spacing: 1px !important;
     }
     .route-sheet-shell.is-png-export .route-sheet-desktop {display: block !important;}
     .route-sheet-shell.is-png-export .route-week-mobile {display: none !important;}
     .route-sheet-shell.is-png-export .route-sheet {width: 100% !important; min-width: 0 !important;}
     .route-month-shell.is-png-export {
-        width: 1500px !important;
+        width: 1440px !important;
         max-width: none !important;
         background: linear-gradient(145deg, #edf4fb 0%, #f9fbfe 48%, #eef3f9 100%) !important;
     }
@@ -445,6 +453,8 @@ SPREADSHEET_CSS = """
         min-width: 0 !important;
         grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
     }
+    .route-month-shell.is-png-export .route-month-day {overflow: hidden !important;}
+    .route-month-shell.is-png-export details.route-month-event {display: none !important;}
     .mobile-table-hint {display: none;}
     .holiday-mobile-list {display: none;}
     .city-holiday-shell {
@@ -1037,10 +1047,10 @@ def render_png_export_controls(reference: date) -> None:
             #export-status {{ align-self: center; color: #607089; font-size: 12px; }}
         </style>
         <div class="export-actions">
-            <button class="export-button" onclick="exportSection(this, 'weekly-route-export', '{week_filename}')">
+            <button class="export-button" onclick="exportWeekly(this, 'weekly-route-export', '{week_filename}')">
                 🖼️ Exportar grade semanal em PNG
             </button>
-            <button class="export-button" onclick="exportSection(this, 'monthly-route-export', '{month_filename}')">
+            <button class="export-button" onclick="exportMonthly(this, 'monthly-route-export', '{month_filename}')">
                 🖼️ Exportar calendário mensal em PNG
             </button>
             <span id="export-status"></span>
@@ -1056,52 +1066,135 @@ def render_png_export_controls(reference: date) -> None:
                 return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
             }}
 
-            async function exportSection(button, targetId, filename) {{
-                const target = window.parent.document.getElementById(targetId);
+            function findTarget(targetId) {{
+                return window.parent.document.getElementById(targetId);
+            }}
+
+            function validateExport(target) {{
                 if (!target) {{
                     statusNode.textContent = 'Bloco não encontrado. Recarregue a página.';
-                    return;
+                    return false;
                 }}
                 if (typeof html2canvas !== 'function') {{
                     statusNode.textContent = 'Não foi possível carregar o exportador.';
-                    return;
+                    return false;
                 }}
+                return true;
+            }}
+
+            async function captureTarget(target) {{
+                await nextFrame();
+                return html2canvas(target, {{
+                    backgroundColor: '#eef4fb',
+                    scale: 2,
+                    useCORS: true,
+                    logging: false,
+                    windowWidth: Math.max(1440, target.scrollWidth),
+                    windowHeight: target.scrollHeight,
+                    scrollX: 0,
+                    scrollY: 0
+                }});
+            }}
+
+            async function downloadCanvas(canvas, filename) {{
+                const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png', 1));
+                if (!blob) throw new Error('Falha ao criar o arquivo PNG.');
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = filename;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 3000);
+            }}
+
+            function paginatedRowGroups(rows, maxContentHeight) {{
+                const groups = [];
+                let current = [];
+                let currentHeight = 0;
+                rows.forEach(row => {{
+                    const rowHeight = Math.ceil(row.getBoundingClientRect().height);
+                    if (current.length && currentHeight + rowHeight > maxContentHeight) {{
+                        groups.push(current);
+                        current = [];
+                        currentHeight = 0;
+                    }}
+                    current.push(row);
+                    currentHeight += rowHeight;
+                }});
+                if (current.length) groups.push(current);
+                return groups;
+            }}
+
+            async function exportWeekly(button, targetId, filename) {{
+                const target = findTarget(targetId);
+                if (!validateExport(target)) return;
 
                 button.disabled = true;
                 const originalLabel = button.textContent;
-                button.textContent = 'Preparando imagem...';
+                button.textContent = 'Preparando cidades...';
                 statusNode.textContent = '';
                 target.classList.add('is-png-export');
+                const details = Array.from(target.querySelectorAll('details.holiday-cell'));
+                const detailStates = details.map(detail => detail.open);
+                details.forEach(detail => {{ detail.open = true; }});
+                const rows = Array.from(target.querySelectorAll('.route-sheet tbody tr'));
+                const rowDisplays = rows.map(row => row.style.display);
 
                 try {{
                     await nextFrame();
-                    const canvas = await html2canvas(target, {{
-                        backgroundColor: '#eef4fb',
-                        scale: 2,
-                        useCORS: true,
-                        logging: false,
-                        width: target.scrollWidth,
-                        height: target.scrollHeight,
-                        windowWidth: Math.max(1500, target.scrollWidth),
-                        windowHeight: target.scrollHeight,
-                        scrollX: 0,
-                        scrollY: 0
-                    }});
-                    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png', 1));
-                    if (!blob) throw new Error('Falha ao criar o arquivo PNG.');
-                    const url = URL.createObjectURL(blob);
-                    const link = document.createElement('a');
-                    link.href = url;
-                    link.download = filename;
-                    document.body.appendChild(link);
-                    link.click();
-                    link.remove();
-                    setTimeout(() => URL.revokeObjectURL(url), 1500);
-                    statusNode.textContent = 'PNG gerado com sucesso.';
+                    const groups = paginatedRowGroups(rows, 1050);
+                    const stem = filename.replace(/\\.png$/i, '');
+                    for (let index = 0; index < groups.length; index += 1) {{
+                        const visible = new Set(groups[index]);
+                        rows.forEach(row => {{
+                            row.style.display = visible.has(row) ? '' : 'none';
+                        }});
+                        button.textContent = `Gerando parte ${{index + 1}} de ${{groups.length}}...`;
+                        const canvas = await captureTarget(target);
+                        const pageFilename = groups.length === 1
+                            ? filename
+                            : `${{stem}}-parte-${{index + 1}}.png`;
+                        await downloadCanvas(canvas, pageFilename);
+                    }}
+                    statusNode.textContent = groups.length === 1
+                        ? 'PNG semanal gerado com todas as cidades.'
+                        : `${{groups.length}} imagens geradas com todas as cidades.`;
                 }} catch (error) {{
                     console.error(error);
                     statusNode.textContent = 'Não foi possível gerar o PNG. Tente novamente.';
                 }} finally {{
+                    rows.forEach((row, index) => {{ row.style.display = rowDisplays[index]; }});
+                    details.forEach((detail, index) => {{ detail.open = detailStates[index]; }});
+                    target.classList.remove('is-png-export');
+                    button.disabled = false;
+                    button.textContent = originalLabel;
+                }}
+            }}
+
+            async function exportMonthly(button, targetId, filename) {{
+                const target = findTarget(targetId);
+                if (!validateExport(target)) return;
+
+                button.disabled = true;
+                const originalLabel = button.textContent;
+                button.textContent = 'Preparando calendário...';
+                statusNode.textContent = '';
+                target.classList.add('is-png-export');
+                const details = Array.from(target.querySelectorAll('details.route-month-event'));
+                const detailStates = details.map(detail => detail.open);
+                details.forEach(detail => {{ detail.open = false; }});
+
+                try {{
+                    const canvas = await captureTarget(target);
+                    await downloadCanvas(canvas, filename);
+                    statusNode.textContent = 'PNG mensal gerado com sucesso.';
+                }} catch (error) {{
+                    console.error(error);
+                    statusNode.textContent = 'Não foi possível gerar o PNG. Tente novamente.';
+                }} finally {{
+                    details.forEach((detail, index) => {{ detail.open = detailStates[index]; }});
                     target.classList.remove('is-png-export');
                     button.disabled = false;
                     button.textContent = originalLabel;

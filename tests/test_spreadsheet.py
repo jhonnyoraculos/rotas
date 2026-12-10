@@ -145,3 +145,7 @@ def test_png_export_controls_target_both_visuals(monkeypatch) -> None:
     assert "grade-semanal-2026-12-07.png" in content
     assert "calendario-feriados-2026-12.png" in content
     assert "html2canvas.min.js" in content
+    assert "detail.open = true" in content
+    assert "detail.open = false" in content
+    assert "paginatedRowGroups" in content
+    assert "-parte-${index + 1}.png" in content
