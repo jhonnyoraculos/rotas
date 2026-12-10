@@ -135,7 +135,7 @@ def test_png_export_controls_target_both_visuals(monkeypatch) -> None:
         lambda content, height: rendered.append((content, height)),
     )
 
-    render_png_export_controls(date(2026, 12, 7))
+    render_png_export_controls(date(2026, 12, 7), date(2027, 1, 1))
 
     assert len(rendered) == 1
     content, height = rendered[0]
@@ -143,7 +143,7 @@ def test_png_export_controls_target_both_visuals(monkeypatch) -> None:
     assert "weekly-route-export" in content
     assert "monthly-route-export" in content
     assert "grade-semanal-2026-12-07.png" in content
-    assert "calendario-feriados-2026-12.png" in content
+    assert "calendario-feriados-2027-01.png" in content
     assert "html2canvas.min.js" in content
     assert "detail.open = true" in content
     assert "detail.open = false" in content

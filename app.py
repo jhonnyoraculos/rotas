@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import timedelta
+from datetime import date, timedelta
 
 import streamlit as st
 
@@ -34,6 +34,7 @@ from ui.spreadsheet import (
     render_schedule_table,
 )
 from utils.dates import (
+    MONTH_NAMES,
     month_business_days,
     monday_of,
     route_loading_date,
@@ -239,7 +240,24 @@ if holiday_source == "database":
 elif holiday_source == "calculated":
     st.caption("Feriados verificados e salvos para esta semana.")
 
-departure_days = month_business_days(monday)
+render_schedule_table(monday, schedule, matches)
+
+calendar_month_options = [
+    date(year, month, 1)
+    for year in range(monday.year - 2, monday.year + 3)
+    for month in range(1, 13)
+]
+default_calendar_month = monday.replace(day=1)
+with st.container(key="monthly_calendar_selector"):
+    monthly_reference = st.selectbox(
+        "Mês do calendário de feriados",
+        options=calendar_month_options,
+        index=calendar_month_options.index(default_calendar_month),
+        format_func=lambda value: f"{MONTH_NAMES[value.month].title()} de {value.year}",
+        help="Escolha o mês que deseja consultar sem alterar a semana exibida acima.",
+    )
+
+departure_days = month_business_days(monthly_reference)
 loading_days = sorted({route_loading_date(day) for day in departure_days})
 monthly_weeks: dict = {}
 for loading_day in loading_days:
@@ -256,7 +274,11 @@ monthly_digest = hashlib.sha256(
         "utf-8"
     )
 ).hexdigest()
-monthly_cache_key = (monday.year, monday.month, monthly_digest)
+monthly_cache_key = (
+    monthly_reference.year,
+    monthly_reference.month,
+    monthly_digest,
+)
 monthly_cache = st.session_state.get("monthly_holiday_results")
 if monthly_cache and monthly_cache.get("key") == monthly_cache_key:
     monthly_matches = monthly_cache["matches"]
@@ -273,9 +295,8 @@ else:
         "warnings": monthly_warnings,
     }
 
-render_schedule_table(monday, schedule, matches)
-render_monthly_route_holiday_calendar(monday, monthly_matches)
-render_png_export_controls(monday)
+render_monthly_route_holiday_calendar(monthly_reference, monthly_matches)
+render_png_export_controls(monday, monthly_reference)
 render_city_holiday_summary(city_matches)
 
 with st.container(key="schedule_actions"):

@@ -303,6 +303,7 @@ SPREADSHEET_CSS = """
         backdrop-filter: blur(14px);
     }
     .st-key-week_navigation {max-width: 42rem;}
+    .st-key-monthly_calendar_selector {max-width: 32rem; margin: .8rem 0 .25rem;}
     .st-key-schedule_actions {max-width: 36rem; margin-top: .75rem;}
     .route-sheet-shell {
         padding: 1rem;
@@ -1020,9 +1021,12 @@ def render_monthly_route_holiday_calendar(reference: date, matches: list) -> Non
     st.markdown("".join(parts), unsafe_allow_html=True)
 
 
-def render_png_export_controls(reference: date) -> None:
-    week_filename = f"grade-semanal-{monday_of(reference):%Y-%m-%d}.png"
-    month_filename = f"calendario-feriados-{reference:%Y-%m}.png"
+def render_png_export_controls(
+    week_reference: date, month_reference: date | None = None
+) -> None:
+    selected_month = month_reference or week_reference
+    week_filename = f"grade-semanal-{monday_of(week_reference):%Y-%m-%d}.png"
+    month_filename = f"calendario-feriados-{selected_month:%Y-%m}.png"
     components.html(
         f"""
         <style>
